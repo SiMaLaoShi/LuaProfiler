@@ -638,6 +638,10 @@ namespace MikuLuaProfiler
 
     #region bind
 
+#if ENABLE_PROFILER && UNITY_2022_3_OR_NEWER
+    // These Lua callbacks return before the Lua function finishes.
+    [Unity.Profiling.IgnoredByDeepProfiler]
+#endif
     public class MikuLuaProfilerLuaProfilerWrap
     {
         public static LuaCSFunction beginSample = new LuaCSFunction(BeginSample);

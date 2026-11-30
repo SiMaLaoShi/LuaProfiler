@@ -40,6 +40,11 @@ namespace MikuLuaProfiler
         private string _fullName;
         public bool needShow = false;
 
+#if ENABLE_PROFILER && UNITY_2022_3_OR_NEWER
+        [NonSerialized]
+        internal UnityEngine.Profiling.CustomSampler unityProfilerSampler;
+#endif
+
         public bool isCopy = false;
         public long copySelfLuaGC = -1;
         public long selfLuaGC
@@ -203,6 +208,9 @@ namespace MikuLuaProfiler
             s.childs.Clear();
             s._fullName = null;
             s.needShow = false;
+#if ENABLE_PROFILER && UNITY_2022_3_OR_NEWER
+            s.unityProfilerSampler = null;
+#endif
 
             return s;
         }
@@ -219,6 +227,9 @@ namespace MikuLuaProfiler
                 _father = null;
                 name = "";
                 needShow = false;
+#if ENABLE_PROFILER && UNITY_2022_3_OR_NEWER
+                unityProfilerSampler = null;
+#endif
                 childs.Clear();
             }
         }

@@ -46,11 +46,19 @@ using UnityEngine.Profiling;
 
 namespace MikuLuaProfiler
 {
+#if ENABLE_PROFILER && UNITY_2022_3_OR_NEWER
+    // A Lua scope can outlive its managed Begin/End entry point.
+    [Unity.Profiling.IgnoredByDeepProfiler]
+#endif
     public static class LuaProfiler
     {
         #region member
         private static IntPtr _mainL = IntPtr.Zero;
         private static readonly Stack<Sample> beginSampleMemoryStack = new Stack<Sample>();
+#if ENABLE_PROFILER && UNITY_2022_3_OR_NEWER
+        // Names of instrumented Lua functions repeat; reuse their marker handles.
+        private static readonly Dictionary<string, CustomSampler> unitySamplers = new Dictionary<string, CustomSampler>();
+#endif
         private static int m_currentFrame = 0;
         public static int mainThreadId = -100;
         const long MaxB = 1024;
@@ -117,7 +125,7 @@ namespace MikuLuaProfiler
         #region sample
         public static void BeginSampleCSharp(string name)
         {
-            BeginSample(_mainL, name);
+            BeginSample(_mainL, name, false);
         }
         public static void EndSampleCSharp()
         {
@@ -134,6 +142,11 @@ namespace MikuLuaProfiler
 
         public static void BeginSample(IntPtr luaState, string name)
         {
+            BeginSample(luaState, name, true);
+        }
+
+        private static void BeginSample(IntPtr luaState, string name, bool mirrorToUnity)
+        {
             if (!IsMainThread)
             {
                 return;
@@ -149,8 +162,20 @@ namespace MikuLuaProfiler
                     m_currentFrame = frameCount;
                     PopAllSampleWhenLateUpdate(luaState);
                 }
-                Sample sample =  Sample.Create(getcurrentTime, (int)memoryCount, name);
+                Sample sample = Sample.Create(getcurrentTime, (int)memoryCount, name);
                 beginSampleMemoryStack.Push(sample);
+#if ENABLE_PROFILER && UNITY_2022_3_OR_NEWER
+                if (mirrorToUnity && Profiler.enabled && !string.IsNullOrEmpty(name))
+                {
+                    if (!unitySamplers.TryGetValue(name, out CustomSampler sampler))
+                    {
+                        sampler = CustomSampler.Create("Lua/" + name);
+                        unitySamplers.Add(name, sampler);
+                    }
+                    sampler.Begin();
+                    sample.unityProfilerSampler = sampler;
+                }
+#endif
             }
             catch(Exception e)
             {
@@ -208,9 +233,13 @@ namespace MikuLuaProfiler
                 Debug.LogError("stack not match, pop all sample");
                 return;
             }
+            Sample sample = beginSampleMemoryStack.Pop();
+#if ENABLE_PROFILER && UNITY_2022_3_OR_NEWER
+            sample.unityProfilerSampler?.End();
+            sample.unityProfilerSampler = null;
+#endif
             long nowMemoryCount = LuaLib.GetLuaMemory(luaState);
             long nowMonoCount = GC.GetTotalMemory(false);
-            Sample sample = beginSampleMemoryStack.Pop();
 
             sample.costTime = (int)(getcurrentTime - sample.currentTime);
             var monoGC = nowMonoCount - sample.currentMonoMemory;
@@ -225,13 +254,7 @@ namespace MikuLuaProfiler
             if (beginSampleMemoryStack.Count == 0)
             {
                 LuaDLL.ClearFreeSize();
-
-#if !UNITY_EDITOR
-                NetWorkMgr.SendCmd(sample);
-#else
-                if(m_onReceiveSample != null)
-                    m_onReceiveSample(sample);
-#endif
+                PublishSample(sample);
             }
             //释放掉被累加的Sample
             if (beginSampleMemoryStack.Count != 0 && sample.fahter == null)
@@ -245,13 +268,26 @@ namespace MikuLuaProfiler
             long memoryCount = 0;
             if (_mainL != IntPtr.Zero)
                 memoryCount = LuaDLL.lua_gc(_mainL, LuaGCOptions.LUA_GCCOUNT, 0) * 1024;
-            Sample sample = Sample.Create(getcurrentTime, (int)memoryCount, "");
+            PublishSample(Sample.Create(getcurrentTime, (int)memoryCount, ""));
+        }
+
+        private static void PublishSample(Sample sample)
+        {
 #if !UNITY_EDITOR
+            // Recording through Unity does not connect the Lua Profiler's own client.
+            if (!NetWorkMgr.isClose && NetWorkMgr.CheckIsConnected())
+            {
                 NetWorkMgr.SendCmd(sample);
+                return;
+            }
 #else
-            if(m_onReceiveSample != null)
+            if (m_onReceiveSample != null)
+            {
                 m_onReceiveSample(sample);
+                return;
+            }
 #endif
+            sample.Restore();
         }
 
         #endregion
