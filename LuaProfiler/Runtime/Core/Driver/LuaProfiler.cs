@@ -40,6 +40,11 @@ using System.IO;
 using System.Reflection;
 using RefDict = System.Collections.Generic.Dictionary<string, System.Collections.Generic.HashSet<string>>;
 using UnityEngine;
+#if ENABLE_PROFILER && UNITY_2022_3_OR_NEWER
+using Unity.Profiling;
+using Unity.Profiling.LowLevel;
+using Unity.Profiling.LowLevel.Unsafe;
+#endif
 #if UNITY_5_5_OR_NEWER
 using UnityEngine.Profiling;
 #endif
@@ -58,6 +63,7 @@ namespace MikuLuaProfiler
 #if ENABLE_PROFILER && UNITY_2022_3_OR_NEWER
         // Names of instrumented Lua functions repeat; reuse their marker handles.
         private static readonly Dictionary<string, CustomSampler> unitySamplers = new Dictionary<string, CustomSampler>();
+        private static unsafe long* luaMemoryCounter;
 #endif
         private static int m_currentFrame = 0;
         public static int mainThreadId = -100;
@@ -265,11 +271,36 @@ namespace MikuLuaProfiler
 
         public static void SendFrameSample()
         {
+            IntPtr state = _mainL;
             long memoryCount = 0;
-            if (_mainL != IntPtr.Zero)
-                memoryCount = LuaDLL.lua_gc(_mainL, LuaGCOptions.LUA_GCCOUNT, 0) * 1024;
+            if (state != IntPtr.Zero)
+            {
+                int kilobytes = LuaDLL.lua_gc(state, LuaGCOptions.LUA_GCCOUNT, 0);
+                memoryCount = Math.Max(0, kilobytes) * 1024L;
+#if ENABLE_PROFILER && UNITY_2022_3_OR_NEWER
+                if (kilobytes >= 0 && Profiler.enabled)
+                {
+                    int remainder = LuaDLL.lua_gc(state, LuaGCOptions.LUA_GCCOUNTB, 0);
+                    if (remainder >= 0) RecordUnityMemory(memoryCount + remainder);
+                }
+#endif
+            }
             PublishSample(Sample.Create(getcurrentTime, (int)memoryCount, ""));
         }
+
+#if ENABLE_PROFILER && UNITY_2022_3_OR_NEWER
+        private static unsafe void RecordUnityMemory(long bytes)
+        {
+            if (luaMemoryCounter == null)
+                luaMemoryCounter = (long*)ProfilerUnsafeUtility.CreateCounterValue(out _, "Lua VM Used Memory", ProfilerCategory.Memory,
+                    MarkerFlags.Default, (byte)ProfilerMarkerDataType.Int64, (byte)ProfilerMarkerDataUnit.Bytes, sizeof(long), ProfilerCounterOptions.None);
+
+            // Flush only while a VM is observed. After it closes, there is no value for the frame.
+            if (luaMemoryCounter == null) return;
+            *luaMemoryCounter = bytes;
+            ProfilerUnsafeUtility.FlushCounterValue(luaMemoryCounter);
+        }
+#endif
 
         private static void PublishSample(Sample sample)
         {
