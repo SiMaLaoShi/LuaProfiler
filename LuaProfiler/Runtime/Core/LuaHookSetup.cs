@@ -696,6 +696,13 @@ namespace MikuLuaProfiler
             LuaDLL.lua_pushstdcallcfunction(L, endSampleCortoutine);
             LuaDLL.lua_rawset(L, -3);
 
+#if ENABLE_PROFILER && UNITY_2022_3_OR_NEWER
+            // Hosts can bind paired Lua profiler helpers directly to the custom callbacks.
+            LuaDLL.lua_pushstring(L, "SupportsUnitySamples");
+            LuaDLL.lua_pushboolean(L, 1);
+            LuaDLL.lua_rawset(L, -3);
+#endif
+
             LuaDLL.lua_rawset(L, -3);
             LuaDLL.lua_setglobal(L, "MikuLuaProfiler");
 
